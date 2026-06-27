@@ -289,6 +289,9 @@ DEFAULT_CONFIG = {
     "voice_fade_in":        0.15,
     "voice_fade_out":       0.40,
     "voice_parts":          "first",  # first | all — chia part thi chi part 1
+    "voice_interval":       0.0,      # 0 = 1 lan; >0 = lap lai moi N giay (chong reup cat)
+    "voice_max_count":      0,        # 0 = het video; >0 = gioi han so lan
+    "voice_times":          "",       # tuy chinh: "0,180,360" — uu tien hon interval
     # Backward compat
     "tg_enable": False, "tg_api_id": "", "tg_api_hash": "", "tg_phone": "",
     "tg_target": "", "tg_topic_id": "", "tg_auto_thumb": True, "tg_delete_after": True,
@@ -346,6 +349,32 @@ PRESETS = {
         "enable_center_fade": False, "enable_dvd": False, "enable_moving": False, "enable_bouncing": False,
         "enable_outro": False,
         "input_folder": "down", "output_folder": "output_voice", "output_suffix": "_vnvoice",
+        "trim_start": 0, "split_parts": 1,
+        "tg_enable": False,
+    },
+    "Voice dài": {
+        # Video dai — lap voice moi 3 phut de reup cat dau/giua van con promo
+        "enable_voice": True,
+        "voice_file": "voice_vnkong.mp3",
+        "voice_mode": "duck",
+        "voice_delay": 0.0,
+        "voice_interval": 180.0,
+        "voice_max_count": 0,
+        "voice_volume": 1.0,
+        "main_volume_during": 0.18,
+        "main_volume_after": 1.0,
+        "voice_fade_in": 0.15,
+        "voice_fade_out": 0.45,
+        "voice_parts": "all",
+        "logo_image": "",
+        "enable_tl": False, "enable_tr": False, "enable_bl": False, "enable_br": False,
+        "enable_center": False,
+        "enable_time": 0,
+        "fast_mode": True,
+        "hs_mode": False,
+        "enable_center_fade": False, "enable_dvd": False, "enable_moving": False, "enable_bouncing": False,
+        "enable_outro": False,
+        "input_folder": "down", "output_folder": "output_voice_long", "output_suffix": "_vnvoice",
         "trim_start": 0, "split_parts": 1,
         "tg_enable": False,
     },
@@ -1076,89 +1105,154 @@ def _encode_fail_reason(rc, stderr_txt, outp, min_kb, last_err):
 #  Chay SAU encode watermark, TRUOC outro. Video copy (nhanh), chi xu ly audio.
 # ==============================================================================
 
-def _voice_filter(cfg, voice_dur, has_main_audio):
-    """Tao filter_complex amix voice + audio goc."""
-    delay      = float(cfg.get("voice_delay", 0) or 0)
-    vol        = float(cfg.get("voice_volume", 1.0) or 1.0)
-    duck       = float(cfg.get("main_volume_during", 0.2) or 0.2)
-    after      = float(cfg.get("main_volume_after", 1.0) or 1.0)
-    fade_in    = float(cfg.get("voice_fade_in", 0.15) or 0)
-    fade_out   = float(cfg.get("voice_fade_out", 0.4) or 0)
-    mode       = cfg.get("voice_mode", "duck")
-    voice_end  = delay + voice_dur
-    delay_ms   = int(max(0, delay) * 1000)
-    fade_out_st = max(0.0, voice_dur - fade_out)
+def _voice_insert_times(cfg, video_dur, voice_dur):
+    """Tinh danh sach moc chen voice (giay). Ho tro 1 lan, lap interval, hoac list tuy chinh."""
+    delay     = float(cfg.get("voice_delay", 0) or 0)
+    interval  = float(cfg.get("voice_interval", 0) or 0)
+    max_count = int(cfg.get("voice_max_count", 0) or 0)
+    custom    = (cfg.get("voice_times") or "").strip()
 
-    voice_chain = (
-        f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-        f"adelay={delay_ms}|{delay_ms},"
+    if custom:
+        times = []
+        for part in custom.replace(";", ",").split(","):
+            part = part.strip()
+            if not part:
+                continue
+            try:
+                t = float(part)
+            except ValueError:
+                continue
+            if t >= 0:
+                times.append(t)
+        times = sorted(set(times))
+        if max_count > 0:
+            times = times[:max_count]
+        return times
+
+    times = [delay]
+    if interval <= 0:
+        return times
+
+    t = delay + interval
+    while True:
+        if video_dur is not None and t + voice_dur > video_dur + 0.05:
+            break
+        times.append(round(t, 3))
+        if max_count > 0 and len(times) >= max_count:
+            break
+        t += interval
+    return times
+
+def _voice_single_chain(idx, delay_s, voice_dur, fade_in, fade_out, vol, in_lbl, out_lbl):
+    delay_ms    = int(max(0, delay_s) * 1000)
+    fade_out_st = max(0.0, voice_dur - fade_out)
+    return (
+        f"{in_lbl}adelay={delay_ms}|{delay_ms},"
         f"afade=t=in:st=0:d={fade_in},"
         f"afade=t=out:st={fade_out_st}:d={fade_out},"
-        f"volume={vol}[voice]"
+        f"volume={vol}{out_lbl}"
     )
 
-    if not has_main_audio:
-        return voice_chain.replace("[voice]", "[aout]"), True
+def _voice_filter(cfg, voice_dur, has_main_audio, times):
+    """Tao filter_complex amix voice + audio goc (1 hoac nhieu moc)."""
+    vol     = float(cfg.get("voice_volume", 1.0) or 1.0)
+    duck    = float(cfg.get("main_volume_during", 0.2) or 0.2)
+    after   = float(cfg.get("main_volume_after", 1.0) or 1.0)
+    fade_in = float(cfg.get("voice_fade_in", 0.15) or 0)
+    fade_out = float(cfg.get("voice_fade_out", 0.4) or 0)
+    mode    = cfg.get("voice_mode", "duck")
 
-    main_fmt = "[0:a]aformat=sample_rates=48000:channel_layouts=stereo"
-
-    if mode == "replace":
-        # Im tieng goc trong luc voice, sau do tra lai binh thuong
-        main_chain = (
-            f"{main_fmt},volume=enable='lt(t,{voice_end})':volume=0:eval=frame[main]"
+    if len(times) == 1:
+        delay       = times[0]
+        voice_end   = delay + voice_dur
+        delay_ms    = int(max(0, delay) * 1000)
+        fade_out_st = max(0.0, voice_dur - fade_out)
+        voice_chain = (
+            f"[1:a]aformat=sample_rates=48000:channel_layouts=stereo,"
+            f"adelay={delay_ms}|{delay_ms},"
+            f"afade=t=in:st=0:d={fade_in},"
+            f"afade=t=out:st={fade_out_st}:d={fade_out},"
+            f"volume={vol}[voice]"
         )
+        if not has_main_audio:
+            return voice_chain.replace("[voice]", "[aout]"), len(times)
+
+        main_fmt = "[0:a]aformat=sample_rates=48000:channel_layouts=stereo"
+        if mode == "replace":
+            main_chain = (
+                f"{main_fmt},volume=enable='lt(t,{voice_end})':volume=0:eval=frame[main]"
+            )
+        elif mode == "mix":
+            main_chain = f"{main_fmt}[main]"
+        else:
+            main_chain = (
+                f"{main_fmt},volume='if(lt(t,{voice_end}),{duck},{after})':eval=frame[main]"
+            )
+        fc = f"{main_chain};{voice_chain};[main][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]"
+        return fc, len(times)
+
+    # Nhieu moc: asplit voice input, amix cac ban delay
+    n = len(times)
+    split_lbls = "".join(f"[vs{i}]" for i in range(n))
+    parts = [f"[1:a]asplit={n}{split_lbls}"]
+    mix_ins = []
+    for i, t in enumerate(times):
+        out_lbl = f"[vi{i}]"
+        parts.append(_voice_single_chain(
+            i, t, voice_dur, fade_in, fade_out, vol, f"[vs{i}]", out_lbl))
+        mix_ins.append(out_lbl)
+    parts.append(f"{''.join(mix_ins)}amix=inputs={n}:duration=longest:dropout_transition=0:normalize=0[voice]")
+
+    if not has_main_audio:
+        parts[-1] = parts[-1].replace("[voice]", "[aout]")
+        return ";".join(parts), len(times)
+
+    windows = "+".join(f"between(t,{t},{t + voice_dur})" for t in times)
+    main_fmt = "[0:a]aformat=sample_rates=48000:channel_layouts=stereo"
+    if mode == "replace":
+        main_chain = f"{main_fmt},volume='if(gt({windows},0),0,1)':eval=frame[main]"
     elif mode == "mix":
-        # Voice noi len tren tieng goc (khong duck)
         main_chain = f"{main_fmt}[main]"
     else:
-        # duck (mac dinh): ha tieng goc khi co voice, fade ve muc binh thuong
-        main_chain = (
-            f"{main_fmt},volume='if(lt(t,{voice_end}),{duck},{after})':eval=frame[main]"
-        )
-
-    fc = f"{main_chain};{voice_chain};[main][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]"
-    return fc, True
+        main_chain = f"{main_fmt},volume='if(gt({windows},0),{duck},{after})':eval=frame[main]"
+    parts.append(f"{main_chain};[main][voice]amix=inputs=2:duration=first:dropout_transition=2[aout]")
+    return ";".join(parts), len(times)
 
 def apply_voice_audio(ff, ffprobe, video_in, video_out, cfg):
     """Ghep file voice vao video. Copy video stream — rat nhanh."""
     if not cfg.get("enable_voice"):
         if video_in != video_out:
             shutil.copy2(video_in, video_out)
-        return True, ""
+        return True, "", 0
     voice_path = (cfg.get("voice_file") or "").strip()
     if not voice_path or not os.path.isfile(voice_path):
-        return False, f"Khong tim thay file voice: {voice_path or '(trong)'}"
+        return False, f"Khong tim thay file voice: {voice_path or '(trong)'}", 0
 
     voice_dur = _get_duration(ffprobe, voice_path)
     if not voice_dur or voice_dur <= 0:
-        return False, "Khong doc duoc do dai file voice"
+        return False, "Khong doc duoc do dai file voice", 0
+
+    video_dur = _get_duration(ffprobe, video_in)
+    times     = _voice_insert_times(cfg, video_dur, voice_dur)
+    if not times:
+        return False, "Khong co moc chen voice hop le", 0
 
     has_main = _has_audio_stream(ffprobe, video_in)
-    fc, _    = _voice_filter(cfg, voice_dur, has_main)
+    fc, n_pts = _voice_filter(cfg, voice_dur, has_main, times)
 
     tmp_out = video_out + ".voice_tmp.mp4"
-    if has_main:
-        cmd = [
-            ff, "-hide_banner", "-y",
-            "-i", video_in, "-i", voice_path,
-            "-filter_complex", fc,
-            "-map", "0:v:0", "-map", "[aout]",
-            "-c:v", "copy",
-            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
-            "-movflags", "+faststart", tmp_out,
-        ]
-    else:
-        cmd = [
-            ff, "-hide_banner", "-y",
-            "-i", video_in, "-i", voice_path,
-            "-filter_complex", fc,
-            "-map", "0:v:0", "-map", "[aout]",
-            "-c:v", "copy",
-            "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
-            "-movflags", "+faststart", tmp_out,
-        ]
+    cmd = [
+        ff, "-hide_banner", "-y",
+        "-i", video_in, "-i", voice_path,
+        "-filter_complex", fc,
+        "-map", "0:v:0", "-map", "[aout]",
+        "-c:v", "copy",
+        "-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "160k",
+        "-movflags", "+faststart", tmp_out,
+    ]
 
-    rc, stderr = _run_ffmpeg(cmd, timeout=max(120, int(voice_dur * 4 + 60)))
+    timeout = max(120, int((video_dur or voice_dur) * 2 + n_pts * voice_dur * 2 + 60))
+    rc, stderr = _run_ffmpeg(cmd, timeout=timeout)
     if rc != 0 or not _is_valid(tmp_out, cfg.get("min_output_kb", 50)):
         if os.path.exists(tmp_out):
             try: os.remove(tmp_out)
@@ -1167,13 +1261,13 @@ def apply_voice_audio(ff, ffprobe, video_in, video_out, cfg):
         if stderr:
             lines = [l for l in stderr.strip().splitlines() if l.strip()]
             tail = lines[-1][:80] if lines else ""
-        return False, f"Voice mix loi (rc={rc})" + (f": {tail}" if tail else "")
+        return False, f"Voice mix loi (rc={rc})" + (f": {tail}" if tail else ""), 0
 
     if os.path.exists(video_out):
         try: os.remove(video_out)
         except: pass
     os.replace(tmp_out, video_out)
-    return True, ""
+    return True, "", n_pts
 
 # ==============================================================================
 #  OUTRO
@@ -2563,13 +2657,13 @@ class Api:
                         if s and need_voice:
                             voice_out = (os.path.join(tmp_dir, f"voice_{abs(hash(p_outp))}.mp4")
                                          if need_outro else p_outp)
-                            s2, emsg = apply_voice_audio(ff, ffprobe_p, working, voice_out, cfg)
+                            s2, emsg, n_voice = apply_voice_audio(ff, ffprobe_p, working, voice_out, cfg)
                             if not s2:
                                 s = False
                                 fail_reason = emsg or "voice mix loi"
                             else:
                                 working = voice_out
-                                tag += " +voice"
+                                tag += f" +voice x{n_voice}" if n_voice > 1 else " +voice"
                         if s and need_outro:
                             s2, emsg = concat_outro(ff, ffprobe_p, working, p_outp, cfg, tmp_dir)
                             if not s2:

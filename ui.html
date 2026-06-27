@@ -413,8 +413,8 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 6px var(--acglow)}
         <span class="arr">›</span></header>
       <div class="body" id="voiceBody" style="display:none">
         <div class="infobox ac">
-          <b>Gợi ý:</b> Xuất voice ElevenLabs (mp3/wav) → chọn file bên dưới.
-          Chế độ <b>Duck</b> (mặc định): voice rõ ở đầu, tiếng gốc hạ xuống ~20% rồi trở lại bình thường — phù hợp video có nhạc/nền.
+          <b>Video ngắn:</b> chỉ cần 1 lần ở đầu (Interval = 0).<br>
+          <b>Video dài / chống reup cắt:</b> bật <b>Lặp mỗi</b> 2–4 phút — reup cắt đầu/giữa vẫn còn voice promo.
         </div>
         <div class="fld"><label>File voice</label>
           <div class="with-btn">
@@ -436,6 +436,16 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 6px var(--acglow)}
               <option value="all">Mọi part</option>
             </select></div>
         </div>
+        <div class="row r2">
+          <div class="fld"><label>Lặp mỗi (s)</label>
+            <input type="number" id="voiceInterval" value="0" min="0" step="30"
+              title="0 = chỉ 1 lần. VD: 180 = mỗi 3 phút"></div>
+          <div class="fld"><label>Max lần</label>
+            <input type="number" id="voiceMaxCount" value="0" min="0" max="50"
+              title="0 = lặp đến hết video"></div>
+        </div>
+        <div class="fld"><label>Mốc tùy chỉnh (s)</label>
+          <input id="voiceTimes" placeholder="VD: 0,120,300,600 (ưu tiên hơn Lặp mỗi)"></div>
         <div class="row r2">
           <div class="fld"><label>Vol voice</label>
             <input type="number" id="voiceVolume" value="1.0" min="0" max="2" step="0.05"></div>
@@ -1081,6 +1091,9 @@ function getConfig(){
     voice_fade_in:vn('voiceFadeIn'),
     voice_fade_out:vn('voiceFadeOut'),
     voice_parts:v('voiceParts'),
+    voice_interval:vn('voiceInterval'),
+    voice_max_count:vi('voiceMaxCount'),
+    voice_times:v('voiceTimes'),
     // Upload
     auto_upload:isOn('tglAutoUpload'),
     album_mode:isOn('tglAlbumMode'),
@@ -1167,6 +1180,9 @@ function applyConfig(c){
   setV('voiceFadeIn',c.voice_fade_in!=null?c.voice_fade_in:0.15);
   setV('voiceFadeOut',c.voice_fade_out!=null?c.voice_fade_out:0.40);
   setV('voiceParts',c.voice_parts||'first');
+  setV('voiceInterval',c.voice_interval!=null?c.voice_interval:0);
+  setV('voiceMaxCount',c.voice_max_count!=null?c.voice_max_count:0);
+  setV('voiceTimes',c.voice_times||'');
   // Upload
   setTgl('tglAutoUpload',c.auto_upload);syncEl('upOpts','tglAutoUpload');
   setTgl('tglAlbumMode',c.album_mode);
