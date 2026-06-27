@@ -404,6 +404,53 @@ input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 6px var(--acglow)}
           onclick="previewOutro()">▶ Preview outro</button>
       </div>
     </div>
+
+    <div class="card">
+      <header onclick="this.parentElement.classList.toggle('open')">
+        <span class="hl">🎤 Voice quảng cáo</span>
+        <span style="font-size:10px;color:var(--tx3);margin-left:auto;margin-right:6px">ElevenLabs</span>
+        <div class="sw yel" id="tglVoice" onclick="tgl(this);syncEl('voiceBody','tglVoice')"></div>
+        <span class="arr">›</span></header>
+      <div class="body" id="voiceBody" style="display:none">
+        <div class="infobox ac">
+          <b>Gợi ý:</b> Xuất voice ElevenLabs (mp3/wav) → chọn file bên dưới.
+          Chế độ <b>Duck</b> (mặc định): voice rõ ở đầu, tiếng gốc hạ xuống ~20% rồi trở lại bình thường — phù hợp video có nhạc/nền.
+        </div>
+        <div class="fld"><label>File voice</label>
+          <div class="with-btn">
+            <input id="voiceFile" value="voice_vnkong.mp3" placeholder="voice_vnkong.mp3">
+            <button class="mini" onclick="pickVoice()">Chọn</button>
+          </div></div>
+        <div class="fld"><label>Chế độ</label>
+          <select id="voiceMode">
+            <option value="duck" selected>Duck — hạ tiếng gốc khi voice nói (khuyên dùng)</option>
+            <option value="replace">Replace — im tiếng gốc, chỉ voice</option>
+            <option value="mix">Mix — voice nói đè lên tiếng gốc</option>
+          </select></div>
+        <div class="row r2">
+          <div class="fld"><label>Delay (s)</label>
+            <input type="number" id="voiceDelay" value="0" min="0" step="0.5"></div>
+          <div class="fld"><label>Chia part</label>
+            <select id="voiceParts">
+              <option value="first" selected>Chỉ part 1</option>
+              <option value="all">Mọi part</option>
+            </select></div>
+        </div>
+        <div class="row r2">
+          <div class="fld"><label>Vol voice</label>
+            <input type="number" id="voiceVolume" value="1.0" min="0" max="2" step="0.05"></div>
+          <div class="fld"><label>Duck tiếng gốc</label>
+            <input type="number" id="mainVolDuring" value="0.20" min="0" max="1" step="0.05"
+              title="Chỉ dùng chế độ Duck"></div>
+        </div>
+        <div class="row r2">
+          <div class="fld"><label>Fade in (s)</label>
+            <input type="number" id="voiceFadeIn" value="0.15" min="0" step="0.05"></div>
+          <div class="fld"><label>Fade out (s)</label>
+            <input type="number" id="voiceFadeOut" value="0.40" min="0" step="0.05"></div>
+        </div>
+      </div>
+    </div>
   </div><!-- /tab0 -->
 
   <!-- ── Tab 1: Logo ── -->
@@ -930,6 +977,7 @@ async function pickInput(){const r=await pywebview.api.pick_input_folder();if(r)
 async function pickOutput(){const r=await pywebview.api.pick_output_folder();if(r)setV('outputFolder',r);}
 async function pickFFmpeg(){const r=await pywebview.api.pick_ffmpeg();if(r){setV('ffmpegPath',r);log('ffmpeg: '+r,'ok');}}
 async function pickQr(){const r=await pywebview.api.pick_qr();if(r){setV('qrFile',r);log('QR: '+r);}}
+async function pickVoice(){const r=await pywebview.api.pick_voice();if(r){setV('voiceFile',r);log('Voice: '+r,'ok');}}
 
 // ── File scan ──
 async function scanFolder(){
@@ -1022,6 +1070,17 @@ function getConfig(){
     outro_bg_color:v('outroBgColor'),
     outro_font_size:vi('outroFontSize'),
     qr_image:v('qrFile'),
+    // Voice
+    enable_voice:isOn('tglVoice'),
+    voice_file:v('voiceFile'),
+    voice_mode:v('voiceMode'),
+    voice_delay:vn('voiceDelay'),
+    voice_volume:vn('voiceVolume'),
+    main_volume_during:vn('mainVolDuring'),
+    main_volume_after:1.0,
+    voice_fade_in:vn('voiceFadeIn'),
+    voice_fade_out:vn('voiceFadeOut'),
+    voice_parts:v('voiceParts'),
     // Upload
     auto_upload:isOn('tglAutoUpload'),
     album_mode:isOn('tglAlbumMode'),
@@ -1098,6 +1157,16 @@ function applyConfig(c){
   setV('outroFontSize',c.outro_font_size||36);
   setV('outroBgColor',c.outro_bg_color||'#d2dcff');
   setV('qrFile',c.qr_image||'QR.png');
+  // Voice
+  setTgl('tglVoice',c.enable_voice);syncEl('voiceBody','tglVoice');
+  setV('voiceFile',c.voice_file||'voice_vnkong.mp3');
+  setV('voiceMode',c.voice_mode||'duck');
+  setV('voiceDelay',c.voice_delay!=null?c.voice_delay:0);
+  setV('voiceVolume',c.voice_volume!=null?c.voice_volume:1.0);
+  setV('mainVolDuring',c.main_volume_during!=null?c.main_volume_during:0.20);
+  setV('voiceFadeIn',c.voice_fade_in!=null?c.voice_fade_in:0.15);
+  setV('voiceFadeOut',c.voice_fade_out!=null?c.voice_fade_out:0.40);
+  setV('voiceParts',c.voice_parts||'first');
   // Upload
   setTgl('tglAutoUpload',c.auto_upload);syncEl('upOpts','tglAutoUpload');
   setTgl('tglAlbumMode',c.album_mode);
